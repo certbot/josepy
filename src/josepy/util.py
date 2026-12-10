@@ -112,6 +112,48 @@ class ComparableECKey(ComparableKey):
         raise NotImplementedError()
 
 
+class ComparableMLDSAKey(ComparableKey):
+    """Wrapper for ``cryptography`` ML-DSA keys.
+
+    Wraps around the ML-DSA-44, ML-DSA-65 and ML-DSA-87 private and public
+    key classes from :mod:`cryptography.hazmat.primitives.asymmetric.mldsa`.
+    Keys are compared by parameter set and their raw encodings: the public
+    key and, for private keys, the 32-byte seed.
+
+    """
+
+    def __init__(self, wrapped: Any) -> None:
+        self._wrapped = wrapped
+
+    def _comparison_key(self) -> Tuple[Any, ...]:
+        wrapped: Any = self._wrapped
+        if hasattr(wrapped, "private_bytes_raw"):
+            return (
+                type(wrapped).__name__,
+                wrapped.public_key().public_bytes_raw(),
+                wrapped.private_bytes_raw(),
+            )
+        return (type(wrapped).__name__, wrapped.public_bytes_raw())
+
+    def __eq__(self, other: Any) -> bool:
+        if (
+            not isinstance(other, self.__class__)
+            or self._wrapped.__class__ is not other._wrapped.__class__
+        ):
+            return NotImplemented
+        return self._comparison_key() == other._comparison_key()
+
+    def __hash__(self) -> int:
+        return hash((self.__class__, self._comparison_key()))
+
+    def public_key(self) -> "ComparableMLDSAKey":
+        """Get wrapped public key."""
+        wrapped: Any = self._wrapped
+        if not hasattr(wrapped, "private_bytes_raw"):
+            return self
+        return self.__class__(wrapped.public_key())
+
+
 GenericImmutableMap = TypeVar("GenericImmutableMap", bound="ImmutableMap")
 
 

@@ -4,6 +4,7 @@ import binascii
 import sys
 import unittest
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 import test_util
@@ -384,6 +385,190 @@ AwEHoUQDQgAEGS5RvStca15z2FEanCM3juoX7tE/LB7iD44GWawGE40APAl/iZuH
         assert y[0] == 0
         assert len(y) == 32
         JWK.from_json(json)
+
+
+@test_util.requires_mldsa
+class JWKAKPTest(unittest.TestCase, JWKTestBaseMixin):
+    """Tests for josepy.jwk.JWKAKP."""
+
+    # RFC 9964 appendix A.1: the "kid" of the all-zeros ML-DSA-44 key.
+    thumbprint = json_util.decode_b64jose("T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o")
+
+    def setUp(self) -> None:
+        from josepy.jwk import JWKAKP
+
+        self.rfc_examples = test_util.load_json_vector("mldsa", "rfc9964_jose_examples.json")
+        self.private_json = dict(self.rfc_examples[0]["jwk"])
+        del self.private_json["kid"]
+        self.public_json = dict(self.private_json)
+        del self.public_json["priv"]
+        jwk = JWKAKP.from_json(self.private_json)
+        assert isinstance(jwk, JWKAKP)
+        self.jwk = jwk
+        self.private_keys = {
+            alg: JWKAKP(key=test_util.load_mldsa_private_key(f"mldsa{alg[-2:]}_key.pem"))
+            for alg in ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
+        }
+
+    def test_rfc9964_examples(self) -> None:
+        from josepy.jwk import JWK, JWKAKP
+
+        for example in self.rfc_examples:
+            with self.subTest(alg=example["jwk"]["alg"]):
+                key = JWK.from_json(example["jwk"])
+                assert isinstance(key, JWKAKP)
+                assert key.alg == example["jwk"]["alg"]
+                assert json_util.encode_b64jose(key.thumbprint()) == example["jwk"]["kid"]
+                assert key.to_json() == {k: v for k, v in example["jwk"].items() if k != "kid"}
+
+    def test_to_json(self) -> None:
+        assert self.jwk.to_json() == self.private_json
+        assert self.jwk.public_key().to_json() == self.public_json
+
+    def test_from_json(self) -> None:
+        from josepy.jwk import JWK
+
+        assert self.jwk == JWK.from_json(self.private_json)
+        assert self.jwk.public_key() == JWK.from_json(self.public_json)
+
+    def test_from_json_hashable(self) -> None:
+        from josepy.jwk import JWK
+
+        assert hash(self.jwk) == hash(JWK.from_json(self.private_json))
+        assert hash(self.jwk.public_key()) == hash(JWK.from_json(self.public_json))
+
+    def test_round_trip_all_algs(self) -> None:
+        from josepy.jwk import JWK
+
+        for alg, key in self.private_keys.items():
+            with self.subTest(alg=alg):
+                jobj = key.to_json()
+                assert jobj["alg"] == alg
+                assert len(json_util.decode_b64jose(jobj["priv"])) == 32
+                assert JWK.from_json(jobj) == key
+                assert JWK.from_json(key.public_key().to_json()) == key.public_key()
+                assert key.public_key().public_key() == key.public_key()
+                assert key != key.public_key()
+
+    def test_load(self) -> None:
+        from cryptography.hazmat.primitives import serialization
+
+        from josepy.jwk import JWK, JWKAKP
+
+        assert JWKAKP.load(test_util.load_vector("mldsa65_key.pem")) == (
+            self.private_keys["ML-DSA-65"]
+        )
+        der_pub = (
+            self.private_keys["ML-DSA-65"]
+            .key.public_key()
+            .public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+        )
+        assert JWK.load(der_pub) == self.private_keys["ML-DSA-65"].public_key()
+
+    def test_load_wrong_type(self) -> None:
+        from josepy.jwk import JWKAKP
+
+        with pytest.raises(errors.Error):
+            JWKAKP.load(test_util.load_vector("ec_p256_key.pem"))
+
+    def test_init_rejects_non_mldsa_key(self) -> None:
+        from josepy.jwk import JWKAKP
+
+        with pytest.raises(errors.SerializationError):
+            JWKAKP(key=EC_P256_KEY._wrapped)
+
+    def test_from_json_missing_member(self) -> None:
+        from josepy.jwk import JWK
+
+        for member in ("alg", "pub"):
+            jobj = {k: v for k, v in self.public_json.items() if k != member}
+            with pytest.raises(errors.DeserializationError, match=f'"{member}"'):
+                JWK.from_json(jobj)
+
+    def test_from_json_non_string_member(self) -> None:
+        from josepy.jwk import JWK
+
+        for member, value in (("alg", ["ML-DSA-44"]), ("alg", None), ("pub", 5), ("priv", 0)):
+            with pytest.raises(errors.DeserializationError, match="must be a string"):
+                JWK.from_json({**self.private_json, member: value})
+
+    def test_from_json_unsupported_alg(self) -> None:
+        from josepy.jwk import JWK
+
+        for alg in ("ES256", "ml-dsa-44", "SLH-DSA-SHA2-128s"):
+            with pytest.raises(errors.DeserializationError, match="Unsupported AKP algorithm"):
+                JWK.from_json({**self.public_json, "alg": alg})
+
+    def test_from_json_pub_length_must_match_alg(self) -> None:
+        from josepy.jwk import JWK
+
+        for alg in ("ML-DSA-65", "ML-DSA-87"):
+            with pytest.raises(errors.DeserializationError, match="public keys are"):
+                JWK.from_json({**self.public_json, "alg": alg})
+
+    def test_from_json_invalid_pub(self) -> None:
+        from josepy.jwk import _MLDSA_PARAMS, JWK
+
+        with pytest.raises(errors.DeserializationError):
+            JWK.from_json({**self.public_json, "pub": "!!!"})
+        with mock.patch.object(
+            _MLDSA_PARAMS["ML-DSA-44"].public_cls,
+            "from_public_bytes",
+            side_effect=ValueError("bad key"),
+        ):
+            with pytest.raises(errors.DeserializationError, match="bad key"):
+                JWK.from_json(self.public_json)
+
+    def test_from_json_priv_must_be_seed(self) -> None:
+        from josepy.jwk import JWK
+
+        priv = json_util.encode_b64jose(b"\x00" * 33)
+        with pytest.raises(errors.DeserializationError):
+            JWK.from_json({**self.private_json, "priv": priv})
+
+    def test_from_json_priv_must_match_pub(self) -> None:
+        from josepy.jwk import JWK
+
+        other_priv = self.private_keys["ML-DSA-44"].to_json()["priv"]
+        with pytest.raises(errors.DeserializationError, match="does not match"):
+            JWK.from_json({**self.private_json, "priv": other_priv})
+
+    def test_from_json_unsupported_backend(self) -> None:
+        from josepy.jwk import JWK
+
+        with mock.patch("josepy.jwk.mldsa_supported", return_value=False):
+            with pytest.raises(
+                errors.DeserializationError,
+                match="requires a cryptography build with ML-DSA support",
+            ):
+                JWK.from_json(self.public_json)
+
+
+@test_util.requires_mldsa
+class MLDSASupportedTest(unittest.TestCase):
+    """Tests for josepy.jwk.mldsa_supported."""
+
+    def tearDown(self) -> None:
+        from josepy.jwk import mldsa_supported
+
+        mldsa_supported.cache_clear()
+
+    def test_supported(self) -> None:
+        from josepy.jwk import mldsa_supported
+
+        mldsa_supported.cache_clear()
+        assert mldsa_supported() is True
+
+    def test_backend_without_mldsa(self) -> None:
+        from cryptography.hazmat.backends.openssl.backend import backend
+
+        from josepy.jwk import mldsa_supported
+
+        mldsa_supported.cache_clear()
+        with mock.patch.object(backend, "mldsa_supported", return_value=False):
+            assert mldsa_supported() is False
 
 
 if __name__ == "__main__":

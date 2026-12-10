@@ -1,5 +1,6 @@
 """Tests for josepy.jwa."""
 
+import binascii
 import sys
 import unittest
 from typing import Any
@@ -8,7 +9,7 @@ from unittest import mock
 import pytest
 import test_util
 
-from josepy import errors
+from josepy import errors, json_util
 
 RSA256_KEY = test_util.load_rsa_private_key("rsa256_key.pem")
 RSA512_KEY = test_util.load_rsa_private_key("rsa512_key.pem")
@@ -208,6 +209,106 @@ class JWAECTest(unittest.TestCase):
             assert isinstance(key, JWK)
             sig = ES512.sign(key.key, b"test")
             assert len(sig) == 2 * 66
+
+
+@test_util.requires_mldsa
+class JWAMLDSATest(unittest.TestCase):
+    """Tests for the ML-DSA josepy.jwa.JWASignature implementations."""
+
+    def setUp(self) -> None:
+        from josepy.jwa import MLDSA44, MLDSA65, MLDSA87
+
+        self.algs = {"ML-DSA-44": MLDSA44, "ML-DSA-65": MLDSA65, "ML-DSA-87": MLDSA87}
+        self.keys = {
+            alg: test_util.load_mldsa_private_key(f"mldsa{alg[-2:]}_key.pem") for alg in self.algs
+        }
+
+    def test_registered(self) -> None:
+        from josepy.jwa import JWASignature
+        from josepy.jwk import JWKAKP
+
+        for name, alg in self.algs.items():
+            assert JWASignature.from_json(name) is alg
+            assert alg.to_partial_json() == name
+            assert alg.kty is JWKAKP
+
+    def test_sign_and_verify(self) -> None:
+        from josepy.jwk import _MLDSA_PARAMS
+
+        for name, alg in self.algs.items():
+            with self.subTest(alg=name):
+                key = self.keys[name]
+                sig = alg.sign(key, b"foo")
+                assert len(sig) == _MLDSA_PARAMS[name].sig_len
+                assert alg.verify(key.public_key(), b"foo", sig) is True
+                assert alg.verify(key.public_key()._wrapped, b"foo", sig) is True
+                assert alg.verify(key.public_key(), b"bar", sig) is False
+                assert alg.verify(key.public_key(), b"foo", sig[:-1]) is False
+
+    def test_signing_is_hedged(self) -> None:
+        key = self.keys["ML-DSA-44"]
+        assert self.algs["ML-DSA-44"].sign(key, b"foo") != self.algs["ML-DSA-44"].sign(key, b"foo")
+
+    def test_sign_with_public_key(self) -> None:
+        for name, alg in self.algs.items():
+            with pytest.raises(errors.Error, match="Public key cannot be used for signing"):
+                alg.sign(self.keys[name].public_key(), b"foo")
+
+    def test_verify_with_private_key(self) -> None:
+        # Like the other algorithms, verification needs the public key.
+        key = self.keys["ML-DSA-44"]
+        sig = self.algs["ML-DSA-44"].sign(key, b"foo")
+        assert self.algs["ML-DSA-44"].verify(key, b"foo", sig) is False
+
+    def test_alg_key_mismatch(self) -> None:
+        for name, alg in self.algs.items():
+            sig = alg.sign(self.keys[name], b"foo")
+            for other_name, other_alg in self.algs.items():
+                if other_name != name:
+                    with pytest.raises(errors.Error, match="private key"):
+                        other_alg.sign(self.keys[name], b"foo")
+                    assert other_alg.verify(self.keys[name].public_key(), b"foo", sig) is False
+
+    def test_other_key_types(self) -> None:
+        for alg in self.algs.values():
+            with pytest.raises(errors.Error):
+                alg.sign(EC_P256_KEY, b"foo")
+            assert alg.verify(EC_P256_KEY.public_key(), b"foo", b"\x00" * 64) is False
+
+    def test_unsupported_backend(self) -> None:
+        from josepy.jwk import _MLDSA_PARAMS
+
+        for name, alg in self.algs.items():
+            sig = b"\x00" * _MLDSA_PARAMS[name].sig_len
+            with mock.patch("josepy.jwk.mldsa_supported", return_value=False):
+                with pytest.raises(
+                    errors.Error, match="requires a cryptography build with ML-DSA support"
+                ):
+                    alg.sign(self.keys[name], b"foo")
+                # Verification fails closed rather than raising.
+                assert alg.verify(self.keys[name].public_key(), b"foo", sig) is False
+
+    def test_wycheproof_verify(self) -> None:
+        """Wycheproof ML-DSA verify vectors; see tests/testdata/README."""
+        from josepy.jwk import JWK, JWKAKP
+
+        for size in (44, 65, 87):
+            vectors = test_util.load_json_vector("mldsa", f"wycheproof_mldsa_{size}_verify.json")
+            alg = self.algs[vectors["algorithm"]]
+            for test in vectors["tests"]:
+                with self.subTest(alg=vectors["algorithm"], tcId=test["tcId"]):
+                    pub = binascii.unhexlify(test["publicKey"])
+                    jobj = {"kty": "AKP", "alg": alg.name, "pub": json_util.encode_b64jose(pub)}
+                    if "IncorrectPublicKeyLength" in test["flags"]:
+                        with pytest.raises(errors.DeserializationError):
+                            JWK.from_json(jobj)
+                        continue
+                    msg = binascii.unhexlify(test["msg"])
+                    sig = binascii.unhexlify(test["sig"])
+                    key = JWK.from_json(jobj)
+                    assert isinstance(key, JWKAKP)
+                    valid = alg.verify(key.key, msg, sig)
+                    assert valid is (test["result"] == "valid")
 
 
 if __name__ == "__main__":

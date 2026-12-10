@@ -13,6 +13,11 @@ The following command has been used to generate test keys:
   openssl ecparam -name secp384r1 -genkey -out ec_p384_key.pem
   openssl ecparam -name secp521r1 -genkey -out ec_p521_key.pem
 
+  for n in 44 65 87; do
+    openssl genpkey -algorithm ML-DSA-$n -provparam ml-dsa.output_formats=seed-only \
+      -out mldsa${n}_key.pem
+  done
+
 and for the CSR:
 
   openssl req -key rsa2048_key.pem -new -subj '/CN=example.com' -outform DER > csr.der
@@ -20,3 +25,14 @@ and for the CSR:
 and for the certificate:
 
   openssl req -key rsa2047_key.pem -new -subj '/CN=example.com' -x509 -outform DER > cert.der
+
+ML-DSA vectors in mldsa/:
+
+  rfc9964_jose_examples.json holds the JWK and JWS of each JOSE example in
+  RFC 9964 appendix A.1 (ML-DSA-44, ML-DSA-65 and ML-DSA-87, all-zeros seed).
+
+  wycheproof_mldsa_{44,65,87}_verify.json are subsets of the Wycheproof
+  vectors at https://github.com/C2SP/wycheproof/tree/main/testvectors_v1
+  (mldsa_*_verify_test.json, Apache-2.0). They keep the first vector of each
+  (result, flags) combination and skip vectors with a non-empty context, which
+  RFC 9964 forbids for JOSE. Each file's "source" field names its origin.

@@ -253,5 +253,37 @@ class CLITest(unittest.TestCase):
                 assert 0 == CLI.run(["--compact", "verify", "--kty", "RSA", "-k", self.key_path])
 
 
+@test_util.requires_mldsa
+class JWSMLDSATest(unittest.TestCase):
+    """Tests for josepy.jws.JWS with ML-DSA (RFC 9964)."""
+
+    def test_rfc9964_examples(self) -> None:
+        from josepy.jws import JWS
+
+        for example in test_util.load_json_vector("mldsa", "rfc9964_jose_examples.json"):
+            with self.subTest(alg=example["jwk"]["alg"]):
+                private = jwk.JWK.from_json(example["jwk"])
+                assert isinstance(private, jwk.JWKAKP)
+                key = private.public_key()
+                sig = JWS.from_compact(example["jws"].encode())
+                assert sig.signature.combined.alg is jwa.JWASignature.from_json(key.alg)
+                assert sig.verify(key) is True
+                tampered = JWS(payload=sig.payload + b"!", signatures=sig.signatures)
+                assert tampered.verify(key) is False
+
+    def test_sign_and_verify_with_embedded_jwk(self) -> None:
+        from josepy.jws import JWS
+
+        key = jwk.JWKAKP(key=test_util.load_mldsa_private_key("mldsa65_key.pem"))
+        signed = JWS.sign(
+            payload=b"foo", key=key, alg=jwa.MLDSA65, protect=frozenset(["jwk", "alg"])
+        )
+        parsed = JWS.json_loads(signed.json_dumps())
+        assert parsed.signature.combined.jwk == key.public_key()
+        assert "priv" not in parsed.signature.combined.jwk.to_json()
+        assert parsed.verify() is True
+        assert JWS.from_compact(signed.to_compact()).verify(key.public_key()) is True
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main(sys.argv[1:] + [__file__]))  # pragma: no cover

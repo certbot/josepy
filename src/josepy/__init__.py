@@ -56,6 +56,9 @@ from josepy.jwa import (
     HS256,
     HS384,
     HS512,
+    MLDSA44,
+    MLDSA65,
+    MLDSA87,
     PS256,
     PS384,
     PS512,
@@ -64,11 +67,12 @@ from josepy.jwa import (
     RS512,
     JWASignature,
 )
-from josepy.jwk import JWK, JWKEC, JWKRSA, JWKOct
+from josepy.jwk import JWK, JWKAKP, JWKEC, JWKRSA, JWKOct
 from josepy.jws import JWS, Header, Signature
 from josepy.util import (
     ComparableECKey,
     ComparableKey,
+    ComparableMLDSAKey,
     ComparableRSAKey,
     ImmutableMap,
 )

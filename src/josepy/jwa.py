@@ -187,6 +187,51 @@ class _JWAEC(JWASignature):
             return True
 
 
+class _JWAMLDSA(JWASignature):
+    """ML-DSA signature algorithm, as defined by RFC 9964.
+
+    Signatures use the pure (non-prehashed) ML-DSA variant with an empty
+    context string, as RFC 9964 requires. Signing is hedged (randomized),
+    the FIPS 204 default.
+
+    """
+
+    kty = jwk.JWKAKP
+
+    def sign(self, key: Any, msg: bytes) -> bytes:
+        """Sign the ``msg`` using ``key``."""
+        params = jwk.JWKAKP._params_for_alg(self.name)
+        key = getattr(key, "_wrapped", key)
+        if isinstance(key, params.public_cls):
+            raise errors.Error("Public key cannot be used for signing")
+        if not isinstance(key, params.private_cls):
+            raise errors.Error(
+                "{0} requires an {0} private key, got {1}".format(self.name, key.__class__)
+            )
+        return key.sign(msg)
+
+    def verify(self, key: Any, msg: bytes, sig: bytes) -> bool:
+        """Verify the ``msg`` and ``sig`` using ``key``."""
+        try:
+            params = jwk.JWKAKP._params_for_alg(self.name)
+        except errors.Error as error:
+            logger.debug(error)
+            return False
+        key = getattr(key, "_wrapped", key)
+        if not isinstance(key, params.public_cls):
+            logger.debug("%s cannot be verified with %s", self.name, key.__class__)
+            return False
+        if len(sig) != params.sig_len:
+            return False
+        try:
+            key.verify(sig, msg)
+        except cryptography.exceptions.InvalidSignature as error:
+            logger.debug(error, exc_info=True)
+            return False
+        else:
+            return True
+
+
 #: HMAC using SHA-256
 HS256 = JWASignature.register(_JWAHS("HS256", hashes.SHA256))
 #: HMAC using SHA-384
@@ -214,3 +259,10 @@ ES256 = JWASignature.register(_JWAEC("ES256", hashes.SHA256))
 ES384 = JWASignature.register(_JWAEC("ES384", hashes.SHA384))
 #: ECDSA using P-521 and SHA-512
 ES512 = JWASignature.register(_JWAEC("ES512", hashes.SHA512))
+
+#: ML-DSA-44 (RFC 9964)
+MLDSA44 = JWASignature.register(_JWAMLDSA("ML-DSA-44"))
+#: ML-DSA-65 (RFC 9964)
+MLDSA65 = JWASignature.register(_JWAMLDSA("ML-DSA-65"))
+#: ML-DSA-87 (RFC 9964)
+MLDSA87 = JWASignature.register(_JWAMLDSA("ML-DSA-87"))

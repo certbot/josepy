@@ -1,6 +1,7 @@
 """JSON Web Key."""
 
 import abc
+import functools
 import json
 import logging
 import math
@@ -9,6 +10,7 @@ from typing import (
     Callable,
     Dict,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -24,7 +26,71 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 import josepy.util
 from josepy import errors, json_util, util
 
+try:
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+except ImportError:  # pragma: no cover
+    # cryptography < 47 has no ML-DSA support at all.
+    mldsa = None  # type: ignore[assignment]
+
 logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=None)
+def mldsa_supported() -> bool:
+    """Whether the installed ``cryptography`` can use ML-DSA keys.
+
+    ML-DSA needs a version of ``cryptography`` with the
+    :mod:`~cryptography.hazmat.primitives.asymmetric.mldsa` module, built
+    against a backend that implements ML-DSA. When this returns ``False``,
+    `JWKAKP` keys for ML-DSA cannot be loaded, the ML-DSA JWS algorithms
+    raise :class:`josepy.errors.Error` when signing, and verification with
+    them returns ``False``.
+
+    """
+    if mldsa is None:  # pragma: no cover
+        return False
+    try:
+        # Unsupported backends raise UnsupportedAlgorithm before looking at
+        # the input; supported ones reject the empty key with ValueError.
+        mldsa.MLDSA44PublicKey.from_public_bytes(b"")
+    except cryptography.exceptions.UnsupportedAlgorithm:
+        return False
+    except ValueError:
+        pass
+    return True
+
+
+class _MLDSAParams(NamedTuple):
+    """One ML-DSA parameter set (RFC 9964 section 5, FIPS 204 table 2)."""
+
+    alg: str
+    pub_len: int
+    sig_len: int
+    public_cls: Any
+    private_cls: Any
+
+    @property
+    def key_types(self) -> Tuple[Any, ...]:
+        return tuple(cls for cls in (self.public_cls, self.private_cls) if cls is not None)
+
+
+#: Length of the ML-DSA private key seed, which is what AKP "priv" holds.
+_MLDSA_SEED_LEN = 32
+
+_MLDSA_PARAMS: Dict[str, _MLDSAParams] = {
+    alg: _MLDSAParams(
+        alg=alg,
+        pub_len=pub_len,
+        sig_len=sig_len,
+        public_cls=getattr(mldsa, prefix + "PublicKey", None),
+        private_cls=getattr(mldsa, prefix + "PrivateKey", None),
+    )
+    for alg, pub_len, sig_len, prefix in (
+        ("ML-DSA-44", 1312, 2420, "MLDSA44"),
+        ("ML-DSA-65", 1952, 3309, "MLDSA65"),
+        ("ML-DSA-87", 2592, 4627, "MLDSA87"),
+    )
+}
 
 
 class JWK(json_util.TypedJSONObjectWithFields, metaclass=abc.ABCMeta):
@@ -401,3 +467,124 @@ class JWKEC(JWK):
         else:
             key = self.key.public_numbers().public_key(default_backend())
         return type(self)(key=key)
+
+
+@JWK.register
+class JWKAKP(JWK):
+    """Algorithm Key Pair (AKP) JWK, as defined by RFC 9964.
+
+    Only the ML-DSA algorithms (``ML-DSA-44``, ``ML-DSA-65`` and
+    ``ML-DSA-87``) are supported. The ``alg`` member is required for AKP
+    keys and is derived from the type of the wrapped key. Private keys are
+    serialized as the 32-byte ML-DSA seed, as RFC 9964 requires.
+
+    Using this class requires a ``cryptography`` installation with ML-DSA
+    support; see `mldsa_supported`.
+
+    :ivar key: An ML-DSA private or public key from
+        :mod:`cryptography.hazmat.primitives.asymmetric.mldsa`, wrapped in
+        :class:`~josepy.util.ComparableMLDSAKey`
+
+    """
+
+    typ = "AKP"
+    __slots__ = ("key",)
+    cryptography_key_types = tuple(
+        cls for params in _MLDSA_PARAMS.values() for cls in params.key_types
+    )
+    required = ("alg", JWK.type_field_name, "pub")
+    key: josepy.util.ComparableMLDSAKey
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if "key" in kwargs and not isinstance(kwargs["key"], util.ComparableMLDSAKey):
+            kwargs["key"] = util.ComparableMLDSAKey(kwargs["key"])
+        super().__init__(*args, **kwargs)
+        self._params_for_key(self.key._wrapped)
+
+    @classmethod
+    def _params_for_alg(cls, alg: str) -> _MLDSAParams:
+        """Get the parameter set of an ML-DSA ``alg``.
+
+        :raises errors.Error: if ``alg`` isn't an ML-DSA algorithm, or the
+            installed ``cryptography`` doesn't support ML-DSA.
+
+        """
+        if alg not in _MLDSA_PARAMS:
+            raise errors.Error("Unsupported AKP algorithm: {0!r}".format(alg))
+        if not mldsa_supported():
+            raise errors.Error(
+                "{0} requires a cryptography build with ML-DSA support (cryptography "
+                ">= 48.0.0 with OpenSSL >= 3.5, or a recent AWS-LC/BoringSSL "
+                "build)".format(alg)
+            )
+        return _MLDSA_PARAMS[alg]
+
+    @classmethod
+    def _params_for_key(cls, key: Any) -> _MLDSAParams:
+        """Get the parameter set of an unwrapped ``cryptography`` ML-DSA key.
+
+        :raises errors.SerializationError: if ``key`` isn't an ML-DSA key.
+
+        """
+        for params in _MLDSA_PARAMS.values():
+            if isinstance(key, params.key_types):
+                return params
+        raise errors.SerializationError(
+            "Supplied key is not an ML-DSA key: {0}".format(key.__class__)
+        )
+
+    @property
+    def alg(self) -> str:
+        """The JWS algorithm name of this key, e.g. ``"ML-DSA-65"``."""
+        return self._params_for_key(self.key._wrapped).alg
+
+    def public_key(self) -> "JWKAKP":
+        return type(self)(key=self.key.public_key())
+
+    def fields_to_partial_json(self) -> Dict[str, Any]:
+        wrapped: Any = self.key._wrapped
+        public: Any = self.key.public_key()._wrapped
+        params = self._params_for_key(wrapped)
+        jobj = {"alg": params.alg, "pub": json_util.encode_b64jose(public.public_bytes_raw())}
+        if isinstance(wrapped, params.private_cls):
+            jobj["priv"] = json_util.encode_b64jose(wrapped.private_bytes_raw())
+        return jobj
+
+    @classmethod
+    def fields_from_json(cls, jobj: Mapping[str, Any]) -> "JWKAKP":
+        for member in ("alg", "pub", "priv"):
+            if member not in jobj:
+                if member in cls.required:
+                    raise errors.DeserializationError(
+                        'AKP key is missing required member "{0}"'.format(member)
+                    )
+            elif not isinstance(jobj[member], str):
+                raise errors.DeserializationError(
+                    'AKP member "{0}" must be a string'.format(member)
+                )
+        try:
+            params = cls._params_for_alg(jobj["alg"])
+        except errors.Error as error:
+            raise errors.DeserializationError(error)
+
+        pub = json_util.decode_b64jose(jobj["pub"])
+        if len(pub) != params.pub_len:
+            raise errors.DeserializationError(
+                "AKP pub is {0} bytes, but {1} public keys are {2} bytes".format(
+                    len(pub), params.alg, params.pub_len
+                )
+            )
+        try:
+            public_key = params.public_cls.from_public_bytes(pub)
+        except ValueError as error:
+            raise errors.DeserializationError(error)
+
+        if "priv" not in jobj:
+            return cls(key=public_key)
+
+        seed = json_util.decode_b64jose(jobj["priv"], size=_MLDSA_SEED_LEN)
+        private_key = params.private_cls.from_seed_bytes(seed)
+        # RFC 9964 section 7.4: reject keys whose pub and priv don't match.
+        if private_key.public_key().public_bytes_raw() != pub:
+            raise errors.DeserializationError("AKP pub does not match the key derived from priv")
+        return cls(key=private_key)

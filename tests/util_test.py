@@ -215,5 +215,35 @@ class frozendictTest(unittest.TestCase):
         assert "frozendict(x=1, y='2')" == repr(self.fdict)
 
 
+@test_util.requires_mldsa
+class ComparableMLDSAKeyTest(unittest.TestCase):
+    """Tests for josepy.util.ComparableMLDSAKey."""
+
+    def setUp(self) -> None:
+        self.key = test_util.load_mldsa_private_key("mldsa44_key.pem")
+        self.key_same = test_util.load_mldsa_private_key("mldsa44_key.pem")
+        self.key2 = test_util.load_mldsa_private_key("mldsa65_key.pem")
+
+    def test_eq(self) -> None:
+        assert self.key == self.key_same
+        assert self.key.public_key() == self.key_same.public_key()
+
+    def test_ne(self) -> None:
+        assert self.key != self.key2
+        assert self.key != self.key.public_key()
+        assert self.key != 5
+
+    def test_hash(self) -> None:
+        assert hash(self.key) == hash(self.key_same)
+        assert hash(self.key.public_key()) == hash(self.key_same.public_key())
+
+    def test_public_key(self) -> None:
+        public = self.key.public_key()
+        assert public.public_key() is public
+
+    def test_repr(self) -> None:
+        assert repr(self.key).startswith("<ComparableMLDSAKey(<cryptography.hazmat.")
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main(sys.argv[1:] + [__file__]))  # pragma: no cover

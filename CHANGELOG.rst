@@ -13,8 +13,9 @@ Changelog
   private JWKs that omit the CRT members (`p`, `q`, `dp`, `dq`, `qi`), that
   have unbalanced primes, or whose modulus is larger than
   `JWKRSA.max_private_key_bits` (8192 by default).
-* The `jws verify` command now exits with a non-zero status when its input
-  cannot be parsed.
+* `JWS.verify` now returns False for a JWS with no signatures, `JWS.from_json`
+  rejects an empty `signatures` list, and `jws verify` exits non-zero when its
+  input cannot be parsed.
 
 2.3.0 (2026-11-10)
 ------------------

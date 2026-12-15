@@ -305,7 +305,16 @@ class JWS(json_util.JSONObjectWithFields):
     signature_cls = Signature
 
     def verify(self, key: Optional[josepy.JWK] = None) -> bool:
-        """Verify."""
+        """Verify.
+
+        :returns: ``True`` if the JWS has at least one signature and every
+            signature is valid, ``False`` otherwise.
+        :rtype: bool
+
+        """
+        # RFC 7515, section 5.2: at least one signature must validate.
+        if not self.signatures:
+            return False
         return all(sig.verify(self.payload, key) for sig in self.signatures)
 
     @classmethod
@@ -386,9 +395,16 @@ class JWS(json_util.JSONObjectWithFields):
                 signatures=(cls.signature_cls.from_json(filtered),),
             )
         else:
+            signatures = jobj["signatures"]
+            if (
+                not isinstance(signatures, (list, tuple))
+                or not signatures
+                or not all(isinstance(sig, Mapping) for sig in signatures)
+            ):
+                raise errors.DeserializationError("signatures must be a non-empty list of objects")
             return cls(
                 payload=json_util.decode_b64jose(jobj["payload"]),
-                signatures=tuple(cls.signature_cls.from_json(sig) for sig in jobj["signatures"]),
+                signatures=tuple(cls.signature_cls.from_json(sig) for sig in signatures),
             )
 
 

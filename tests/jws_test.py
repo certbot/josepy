@@ -3,6 +3,7 @@
 import base64
 import sys
 import unittest
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -264,10 +265,35 @@ class JWSTest(unittest.TestCase):
 
         hash(JWS.from_json(self.mixed.to_json()))
 
+    def test_from_json_no_signatures(self) -> None:
+        from josepy.jws import JWS
+
+        payload = json_util.encode_b64jose(b"foo")
+        not_valid: list[Any] = [[], (), "", {}, "foo", None, [1], [None], ["foo"], [[]]]
+        for signatures in not_valid:
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_json({"payload": payload, "signatures": signatures})
+
+    def test_verify_no_signatures(self) -> None:
+        from josepy.jws import JWS
+
+        empty = JWS(payload=b"foo", signatures=())
+        assert empty.verify(self.pubkey) is False
+        assert empty.verify(jwk.JWKOct(key=b"secret")) is False
+        assert empty.verify() is False
+
 
 class CLITest(unittest.TestCase):
     def setUp(self) -> None:
         self.key_path = test_util.vector_path("rsa512_key.pem")
+
+    def test_verify_no_signatures_fails(self) -> None:
+        from josepy.jws import CLI
+
+        with mock.patch("sys.stdin") as sin:
+            sin.read.return_value = '{"payload": "Zm9v", "signatures": []}'
+            with mock.patch("sys.stdout"):
+                assert CLI.run(["verify", "--kty", "RSA", "-k", self.key_path]) is True
 
     def test_unverified(self) -> None:
         from josepy.jws import CLI

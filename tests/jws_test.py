@@ -14,6 +14,7 @@ from josepy import errors, json_util, jwa, jwk
 
 CERT = test_util.load_cert("cert.pem")
 KEY = jwk.JWKRSA.load(test_util.load_vector("rsa512_key.pem"))
+EC_KEY = jwk.JWKEC.load(test_util.load_vector("ec_p256_key.pem"))
 
 
 class MediaTypeTest(unittest.TestCase):
@@ -81,6 +82,26 @@ class HeaderTest(unittest.TestCase):
         jobj["x5c"][0] = base64.b64encode(b"xxx" + cert_asn1)
         with pytest.raises(errors.DeserializationError):
             Header.from_json(jobj)
+
+    def test_jwk_decoding_public(self) -> None:
+        from josepy.jws import Header
+
+        for public_key in (KEY.public_key(), EC_KEY.public_key()):
+            assert Header(jwk=public_key) == Header.from_json({"jwk": public_key.to_json()})
+
+    def test_jwk_decoding_private_members_error(self) -> None:
+        from josepy.jws import Header
+
+        rsa_private = KEY.to_json()
+        rsa_d_only = {key: rsa_private[key] for key in ("kty", "n", "e", "d")}
+        rsa_p_only = {key: rsa_private[key] for key in ("kty", "n", "e", "p")}
+        for jobj in (rsa_private, rsa_d_only, rsa_p_only, EC_KEY.to_json()):
+            with mock.patch("josepy.jwk.JWKRSA.fields_from_json") as mock_rsa:
+                with mock.patch("josepy.jwk.JWKEC.fields_from_json") as mock_ec:
+                    with pytest.raises(errors.DeserializationError):
+                        Header.from_json({"jwk": jobj})
+            mock_rsa.assert_not_called()
+            mock_ec.assert_not_called()
 
     def test_find_key(self) -> None:
         assert "foo" == self.header1.find_key()
@@ -157,6 +178,30 @@ class JWSTest(unittest.TestCase):
         with pytest.raises(errors.DeserializationError):
             JWS.from_compact(b".")
 
+    def test_private_jwk_in_header_error(self) -> None:
+        from josepy.jws import JWS, Header
+
+        private_header = Header(alg=jwa.RS256, jwk=self.privkey)
+        protected = json_util.encode_b64jose(private_header.json_dumps().encode("utf-8"))
+        payload = json_util.encode_b64jose(b"foo")
+        with mock.patch("josepy.jwk.JWKRSA.fields_from_json") as mock_fields_from_json:
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_json({"protected": protected, "payload": payload, "signature": "AA"})
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_compact(f"{protected}.{payload}.AA".encode("utf-8"))
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_json(
+                    {
+                        "payload": payload,
+                        "signatures": [{"protected": protected, "signature": "AA"}],
+                    }
+                )
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_json(
+                    {"header": private_header.to_json(), "payload": payload, "signature": "AA"}
+                )
+        mock_fields_from_json.assert_not_called()
+
     def test_json_omitempty(self) -> None:
         protected_jobj = self.protected.to_partial_json(flat=True)
         unprotected_jobj = self.unprotected.to_partial_json(flat=True)
@@ -230,7 +275,7 @@ class CLITest(unittest.TestCase):
         with mock.patch("sys.stdin") as sin:
             sin.read.return_value = '{"payload": "foo", "signature": "xxx"}'
             with mock.patch("sys.stdout"):
-                assert CLI.run(["verify"]) is False
+                assert CLI.run(["verify"]) is True
 
     def test_json(self) -> None:
         from josepy.jws import CLI
@@ -241,6 +286,19 @@ class CLITest(unittest.TestCase):
                 CLI.run(["sign", "-k", self.key_path, "-a", "RS256", "-p", "jwk"])
                 sin.read.return_value = sout.write.mock_calls[0][1][0]
                 assert 0 == CLI.run(["verify"])
+
+    def test_verify_private_jwk_fails(self) -> None:
+        from josepy.jws import CLI, Header
+
+        protected = json_util.encode_b64jose(
+            Header(alg=jwa.RS256, jwk=KEY).json_dumps().encode("utf-8")
+        )
+        with mock.patch("sys.stdin") as sin:
+            sin.read.return_value = (
+                '{"protected": "%s", "payload": "Zm9v", "signature": "AA"}' % protected
+            )
+            with mock.patch("sys.stdout"):
+                assert CLI.run(["verify"]) is True
 
     def test_compact(self) -> None:
         from josepy.jws import CLI

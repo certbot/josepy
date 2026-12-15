@@ -4,6 +4,17 @@ Changelog
 2.4.0 (main)
 ------------
 * Dropped support for Python 3.10.
+* Added `JWK.from_public_json`, which decodes public keys only and raises
+  `DeserializationError` if private key members are present. Servers and other
+  code accepting untrusted input should use it instead of `JWK.from_json`. The
+  `jwk` JWS header is now decoded with it, so a JWS with a private key in that
+  header is rejected.
+* To bound the cost of decoding untrusted keys, `JWKRSA` now refuses RSA
+  private JWKs that omit the CRT members (`p`, `q`, `dp`, `dq`, `qi`), that
+  have unbalanced primes, or whose modulus is larger than
+  `JWKRSA.max_private_key_bits` (8192 by default).
+* The `jws verify` command now exits with a non-zero status when its input
+  cannot be parsed.
 
 2.3.0 (2026-11-10)
 ------------------

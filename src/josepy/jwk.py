@@ -14,6 +14,7 @@ from typing import (
     Tuple,
     Type,
     Union,
+    cast,
 )
 
 import cryptography.exceptions
@@ -25,6 +26,9 @@ import josepy.util
 from josepy import errors, json_util, util
 
 logger = logging.getLogger(__name__)
+
+_PRIVATE_KEY_MEMBERS = frozenset(("d", "p", "q", "dp", "dq", "qi", "oth"))
+"""Private RSA and EC key members (RFC 7518, sections 6.2.2 and 6.3.2)."""
 
 
 class JWK(json_util.TypedJSONObjectWithFields, metaclass=abc.ABCMeta):
@@ -67,6 +71,29 @@ class JWK(json_util.TypedJSONObjectWithFields, metaclass=abc.ABCMeta):
             ).encode()
         )
         return digest.finalize()
+
+    @classmethod
+    def from_public_json(cls, jobj: Any) -> "JWK":
+        """Deserialize a JWK that must be a public key.
+
+        Use this instead of :meth:`from_json` for a key from untrusted input
+        where only a public key is expected, such as the "jwk" JWS header
+        (RFC 7515, section 4.1.3) or the key in an ACME account request.
+        Building a private key takes time that grows with its size, so
+        private key members are refused before any key is built. Symmetric
+        ("oct") keys have no public form and are decoded as usual.
+
+        :raises josepy.errors.DeserializationError: if ``jobj`` contains
+            private key members
+
+        """
+        if isinstance(jobj, Mapping) and not _PRIVATE_KEY_MEMBERS.isdisjoint(jobj):
+            raise errors.DeserializationError(
+                "Expected a public key, found private key members: {0}".format(
+                    ", ".join(sorted(_PRIVATE_KEY_MEMBERS.intersection(jobj)))
+                )
+            )
+        return cast(JWK, cls.from_json(jobj))
 
     @abc.abstractmethod
     def public_key(self) -> "JWK":  # pragma: no cover
@@ -180,6 +207,14 @@ class JWKRSA(JWK):
     required = ("e", JWK.type_field_name, "n")
     key: josepy.util.ComparableRSAKey
 
+    max_private_key_bits: int = 8192
+    """Largest modulus, in bits, that :meth:`fields_from_json` accepts for a
+    private key. Building and checking an RSA private key takes time that
+    grows quickly with its size, so this bounds the cost of decoding
+    untrusted input. It applies to every JWK decode, including trusted key
+    files; set it higher on this class to load larger private keys. Public
+    keys and :meth:`JWK.load` are not limited."""
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         if "key" in kwargs and not isinstance(kwargs["key"], util.ComparableRSAKey):
             kwargs["key"] = util.ComparableRSAKey(kwargs["key"])
@@ -219,6 +254,11 @@ class JWKRSA(JWK):
             return cls(key=public_numbers.public_key(default_backend()))
 
         # private key
+        if n.bit_length() > cls.max_private_key_bits:
+            raise errors.DeserializationError(
+                "RSA private keys larger than {0} bits are not supported; "
+                "see JWKRSA.max_private_key_bits".format(cls.max_private_key_bits)
+            )
         d = cls._decode_param(jobj["d"])
         if (
             "p" in jobj
@@ -243,14 +283,20 @@ class JWKRSA(JWK):
             if tuple(param for param in all_params if param is None):
                 raise errors.Error("Some private parameters are missing: {0}".format(all_params))
             p, q, dp, dq, qi = tuple(cls._decode_param(str(x)) for x in all_params)
+            # Checking a prime costs more the larger it is, so a key with one
+            # large and one small prime would get around the size bound above.
+            if max(p.bit_length(), q.bit_length()) > n.bit_length() // 2 + 16:
+                raise errors.DeserializationError(
+                    "RSA private keys with unbalanced primes are not supported"
+                )
 
             # TODO: check for oth
         else:
-            # cryptography>=0.8
-            p, q = rsa.rsa_recover_prime_factors(n, e, d)
-            dp = rsa.rsa_crt_dmp1(d, p)
-            dq = rsa.rsa_crt_dmq1(d, q)
-            qi = rsa.rsa_crt_iqmp(p, q)
+            # Recovering p and q from d alone can take a long time for crafted
+            # input (for example a prime n), with no useful bound on the cost.
+            raise errors.DeserializationError(
+                "RSA private keys without the CRT members (p, q, dp, dq, qi) are not supported"
+            )
 
         key = rsa.RSAPrivateNumbers(p, q, d, dp, dq, qi, public_numbers).private_key(
             default_backend()

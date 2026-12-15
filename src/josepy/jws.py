@@ -76,8 +76,9 @@ class Header(json_util.JSONObjectWithFields):
         "alg", decoder=jwa.JWASignature.from_json, omitempty=True
     )
     jku: Optional[bytes] = json_util.field("jku", omitempty=True)
+    # RFC 7515, section 4.1.3: "jwk" is a public key; refuse private key members.
     jwk: Optional[jwk_mod.JWK] = json_util.field(
-        "jwk", decoder=jwk_mod.JWK.from_json, omitempty=True
+        "jwk", decoder=jwk_mod.JWK.from_public_json, omitempty=True
     )
     kid: Optional[str] = json_util.field("kid", omitempty=True)
     x5u: Optional[bytes] = json_util.field("x5u", omitempty=True)
@@ -423,7 +424,8 @@ class CLI:
                 sig = cast(JWS, JWS.json_loads(sys.stdin.read()))
             except errors.Error as error:
                 print(error)
-                return False
+                # The return value is the exit status: True (1) means not verified.
+                return True
 
         if args.key is not None:
             assert args.kty is not None

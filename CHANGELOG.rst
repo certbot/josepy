@@ -1,8 +1,11 @@
 Changelog
 =========
 
-2.4.0 (main)
-------------
+2.5.0 (main)
+-----------
+
+2.4.0 (2026-12-15)
+------------------
 * Dropped support for Python 3.10.
 * Added `JWK.from_public_json`, which decodes public keys only and raises
   `DeserializationError` if private key members are present. Servers and other

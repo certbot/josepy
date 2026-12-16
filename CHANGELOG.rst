@@ -1,9 +1,9 @@
 Changelog
 =========
 
-2.4.0 (main)
-------------
-* Dropped support for Python 3.10.
+2.5.0 (main)
+-----------
+
 * Added support for ML-DSA (RFC 9964): the ``ML-DSA-44``, ``ML-DSA-65`` and
   ``ML-DSA-87`` JWS algorithms (``josepy.MLDSA44``, ``josepy.MLDSA65`` and
   ``josepy.MLDSA87``) and the ``AKP`` JWK key type (``josepy.JWKAKP``),
@@ -12,6 +12,22 @@ Changelog
   official wheels, or a recent AWS-LC/BoringSSL build);
   ``josepy.jwk.mldsa_supported()`` reports whether it is available. With an older cryptography, josepy keeps working and the ML-DSA
   algorithms and AKP keys raise an error when used.
+
+2.4.0 (2026-12-15)
+------------------
+* Dropped support for Python 3.10.
+* Added `JWK.from_public_json`, which decodes public keys only and raises
+  `DeserializationError` if private key members are present. Servers and other
+  code accepting untrusted input should use it instead of `JWK.from_json`. The
+  `jwk` JWS header is now decoded with it, so a JWS with a private key in that
+  header is rejected.
+* To bound the cost of decoding untrusted keys, `JWKRSA` now refuses RSA
+  private JWKs that omit the CRT members (`p`, `q`, `dp`, `dq`, `qi`), that
+  have unbalanced primes, or whose modulus is larger than
+  `JWKRSA.max_private_key_bits` (8192 by default).
+* `JWS.verify` now returns False for a JWS with no signatures, `JWS.from_json`
+  rejects an empty `signatures` list, and `jws verify` exits non-zero when its
+  input cannot be parsed.
 
 2.3.0 (2026-11-10)
 ------------------

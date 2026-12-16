@@ -41,6 +41,35 @@ class JWKTest(unittest.TestCase):
         with pytest.raises(errors.Error):
             JWKRSA.load(DSA_PEM)
 
+    def test_from_public_json(self) -> None:
+        from josepy.jwk import JWK, JWKEC, JWKRSA, JWKOct
+
+        for public_key in (
+            JWKRSA(key=RSA256_KEY.public_key()),
+            JWKEC(key=EC_P256_KEY.public_key()),
+        ):
+            assert public_key == JWK.from_public_json(public_key.to_json())
+        oct_key = JWKOct(key=b"foo")
+        assert oct_key == JWK.from_public_json(oct_key.to_json())
+
+    def test_from_public_json_private_error(self) -> None:
+        from josepy.jwk import JWK, JWKEC, JWKRSA
+
+        rsa_private = JWKRSA(key=RSA256_KEY).to_json()
+        rsa_public = JWKRSA(key=RSA256_KEY.public_key()).to_json()
+        # each private member on its own is enough to refuse the key
+        one_member = [
+            dict(rsa_public, **{member: rsa_private.get(member, "AQAB")})
+            for member in ("d", "p", "q", "dp", "dq", "qi", "oth")
+        ]
+        for jobj in [rsa_private, JWKEC(key=EC_P256_KEY).to_json()] + one_member:
+            with mock.patch("josepy.jwk.JWKRSA.fields_from_json") as mock_rsa:
+                with mock.patch("josepy.jwk.JWKEC.fields_from_json") as mock_ec:
+                    with pytest.raises(errors.DeserializationError):
+                        JWK.from_public_json(jobj)
+            mock_rsa.assert_not_called()
+            mock_ec.assert_not_called()
+
 
 class JWKSubclassTest(Protocol):
     from josepy.jwk import JWK
@@ -177,10 +206,71 @@ class JWKRSATest(unittest.TestCase, JWKTestBaseMixin):
         assert self.jwk512 == JWK.from_json(self.jwk512json)
         assert self.private == JWK.from_json(self.private_json)
 
-    def test_from_json_private_small(self) -> None:
+    def test_from_json_private_without_crt_error(self) -> None:
         from josepy.jwk import JWK
 
-        assert self.private == JWK.from_json(self.private_json_small)
+        with mock.patch("josepy.jwk.rsa.rsa_recover_prime_factors") as mock_recover:
+            with mock.patch("josepy.jwk.rsa.RSAPrivateNumbers") as mock_numbers:
+                with pytest.raises(errors.DeserializationError):
+                    JWK.from_json(self.private_json_small)
+        mock_recover.assert_not_called()
+        mock_numbers.assert_not_called()
+
+    def test_from_json_private_size_limit(self) -> None:
+        from josepy.jwk import JWK, JWKRSA
+
+        # the default bound, without patching: an 8193-bit private key is refused
+        assert JWKRSA.max_private_key_bits == 8192
+        too_large = dict(self.private_json, n=JWKRSA._encode_param((1 << 8192) | 1))
+        with mock.patch("josepy.jwk.rsa.RSAPrivateNumbers") as mock_numbers:
+            with pytest.raises(errors.DeserializationError):
+                JWK.from_json(too_large)
+        mock_numbers.assert_not_called()
+
+        with mock.patch.object(JWKRSA, "max_private_key_bits", 256):
+            assert self.private == JWK.from_json(self.private_json)
+        with mock.patch.object(JWKRSA, "max_private_key_bits", 255):
+            with mock.patch("josepy.jwk.rsa.RSAPrivateNumbers") as mock_numbers:
+                with pytest.raises(errors.DeserializationError):
+                    JWK.from_json(self.private_json)
+            mock_numbers.assert_not_called()
+            # public keys are not limited
+            assert self.jwk256 == JWK.from_json(self.jwk256json)
+
+    def test_from_json_private_unbalanced_primes_error(self) -> None:
+        import math
+
+        from josepy.jwk import JWK, JWKRSA
+
+        p, q, e = 2**127 - 1, 65521, 65537
+        d = pow(e, -1, math.lcm(p - 1, q - 1))
+        jobj = {
+            "kty": "RSA",
+            **{
+                name: JWKRSA._encode_param(value)
+                for name, value in (
+                    ("n", p * q),
+                    ("e", e),
+                    ("d", d),
+                    ("p", p),
+                    ("q", q),
+                    ("dp", d % (p - 1)),
+                    ("dq", d % (q - 1)),
+                    ("qi", pow(q, -1, p)),
+                )
+            },
+        }
+        with mock.patch("josepy.jwk.rsa.RSAPrivateNumbers") as mock_numbers:
+            with pytest.raises(errors.DeserializationError):
+                JWK.from_json(jobj)
+        mock_numbers.assert_not_called()
+
+    def test_from_json_serialized_private_keys(self) -> None:
+        from josepy.jwk import JWK, JWKRSA
+
+        for name in ("rsa1024_key.pem", "rsa2048_key.pem"):
+            key = JWKRSA.load(test_util.load_vector(name))
+            assert key == JWK.json_loads(key.json_dumps())
 
     def test_from_json_missing_one_additional(self) -> None:
         from josepy.jwk import JWK
@@ -424,6 +514,15 @@ class JWKAKPTest(unittest.TestCase, JWKTestBaseMixin):
     def test_to_json(self) -> None:
         assert self.jwk.to_json() == self.private_json
         assert self.jwk.public_key().to_json() == self.public_json
+
+    def test_from_public_json(self) -> None:
+        from josepy.jwk import JWK
+
+        assert self.jwk.public_key() == JWK.from_public_json(self.public_json)
+        with mock.patch("josepy.jwk.JWKAKP.fields_from_json") as mock_akp:
+            with pytest.raises(errors.DeserializationError, match="priv"):
+                JWK.from_public_json(self.private_json)
+        mock_akp.assert_not_called()
 
     def test_from_json(self) -> None:
         from josepy.jwk import JWK

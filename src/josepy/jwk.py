@@ -561,8 +561,8 @@ class JWKAKP(JWK):
         if not mldsa_supported():
             raise errors.Error(
                 "{0} requires a cryptography build with ML-DSA support (cryptography "
-                ">= 48.0.0 with OpenSSL >= 3.5, or a recent AWS-LC/BoringSSL "
-                "build)".format(alg)
+                ">= 47 built against AWS-LC or BoringSSL, or cryptography >= 48 "
+                "with OpenSSL >= 3.5)".format(alg)
             )
         return _MLDSA_PARAMS[alg]
 

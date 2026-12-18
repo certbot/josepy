@@ -57,8 +57,6 @@ from josepy.jwa import (
     HS384,
     HS512,
     MLDSA44,
-    MLDSA65,
-    MLDSA87,
     PS256,
     PS384,
     PS512,

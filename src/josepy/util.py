@@ -115,10 +115,10 @@ class ComparableECKey(ComparableKey):
 class ComparableMLDSAKey(ComparableKey):
     """Wrapper for ``cryptography`` ML-DSA keys.
 
-    Wraps around the ML-DSA-44, ML-DSA-65 and ML-DSA-87 private and public
-    key classes from :mod:`cryptography.hazmat.primitives.asymmetric.mldsa`.
-    Keys are compared by parameter set and their raw encodings: the public
-    key and, for private keys, the 32-byte seed.
+    Wraps around the ML-DSA private and public key classes from
+    :mod:`cryptography.hazmat.primitives.asymmetric.mldsa`. Keys are compared
+    by parameter set and their raw encodings: the public key and, for private
+    keys, the 32-byte seed.
 
     """
 

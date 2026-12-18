@@ -90,11 +90,9 @@ _MLDSA_PARAMS: Dict[str, _MLDSAParams] = {
         public_cls=getattr(mldsa, prefix + "PublicKey", None),
         private_cls=getattr(mldsa, prefix + "PrivateKey", None),
     )
-    for alg, pub_len, sig_len, prefix in (
+    for alg, pub_len, sig_len, prefix in [
         ("ML-DSA-44", 1312, 2420, "MLDSA44"),
-        ("ML-DSA-65", 1952, 3309, "MLDSA65"),
-        ("ML-DSA-87", 2592, 4627, "MLDSA87"),
-    )
+    ]
 }
 
 
@@ -520,8 +518,7 @@ class JWKEC(JWK):
 class JWKAKP(JWK):
     """Algorithm Key Pair (AKP) JWK, as defined by RFC 9964.
 
-    Only the ML-DSA algorithms (``ML-DSA-44``, ``ML-DSA-65`` and
-    ``ML-DSA-87``) are supported. The ``alg`` member is required for AKP
+    Only ``ML-DSA-44`` is supported. The ``alg`` member is required for AKP
     keys and is derived from the type of the wrapped key. Private keys are
     serialized as the 32-byte ML-DSA seed, as RFC 9964 requires.
 
@@ -582,7 +579,7 @@ class JWKAKP(JWK):
 
     @property
     def alg(self) -> str:
-        """The JWS algorithm name of this key, e.g. ``"ML-DSA-65"``."""
+        """The JWS algorithm name of this key, e.g. ``"ML-DSA-44"``."""
         return self._params_for_key(self.key._wrapped).alg
 
     def public_key(self) -> "JWKAKP":

@@ -3,9 +3,7 @@
 import atexit
 import contextlib
 import importlib.resources
-import json
 import os
-import unittest
 from typing import Any
 
 from cryptography import x509
@@ -13,15 +11,10 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 
 import josepy.util
-from josepy import ComparableRSAKey, jwk
-from josepy.util import ComparableECKey, ComparableMLDSAKey
+from josepy import ComparableRSAKey
+from josepy.util import ComparableECKey
 
 TESTDATA = importlib.resources.files("testdata")
-
-#: Skip a test unless the installed cryptography supports ML-DSA.
-requires_mldsa = unittest.skipUnless(
-    jwk.mldsa_supported(), "cryptography backend lacks ML-DSA support"
-)
 
 
 def vector_path(*names: str) -> str:
@@ -79,16 +72,3 @@ def load_ec_private_key(*names: str) -> josepy.util.ComparableECKey:
         names[-1], serialization.load_pem_private_key, serialization.load_der_private_key
     )
     return ComparableECKey(loader(load_vector(*names), password=None, backend=default_backend()))
-
-
-def load_mldsa_private_key(*names: str) -> josepy.util.ComparableMLDSAKey:
-    """Load ML-DSA private key."""
-    loader = _guess_loader(
-        names[-1], serialization.load_pem_private_key, serialization.load_der_private_key
-    )
-    return ComparableMLDSAKey(loader(load_vector(*names), password=None))
-
-
-def load_json_vector(*names: str) -> Any:
-    """Load a JSON test vector."""
-    return json.loads(load_vector(*names))

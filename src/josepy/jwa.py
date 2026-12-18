@@ -262,7 +262,3 @@ ES512 = JWASignature.register(_JWAEC("ES512", hashes.SHA512))
 
 #: ML-DSA-44 (RFC 9964)
 MLDSA44 = JWASignature.register(_JWAMLDSA("ML-DSA-44"))
-#: ML-DSA-65 (RFC 9964)
-MLDSA65 = JWASignature.register(_JWAMLDSA("ML-DSA-65"))
-#: ML-DSA-87 (RFC 9964)
-MLDSA87 = JWASignature.register(_JWAMLDSA("ML-DSA-87"))

@@ -56,6 +56,21 @@ class JWASignatureTest(unittest.TestCase):
 
         assert JWASignature.from_json("RS256") is RS256
 
+    def test_mldsa44_sign_and_verify(self) -> None:
+        from josepy.jwa import MLDSA44
+        from josepy.jwk import mldsa_supported
+
+        if not mldsa_supported():
+            self.skipTest("cryptography lacks ML-DSA support")
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+
+        key = mldsa.MLDSA44PrivateKey.from_seed_bytes(b"\x00" * 32)
+        sig = MLDSA44.sign(key, b"foo")
+        assert MLDSA44.verify(key.public_key(), b"foo", sig) is True
+        assert MLDSA44.verify(key.public_key(), b"bar", sig) is False
+        with pytest.raises(errors.Error):
+            MLDSA44.sign(key.public_key(), b"foo")
+
 
 class JWAHSTest(unittest.TestCase):
     def test_it(self) -> None:

@@ -4,6 +4,15 @@ Changelog
 2.5.0 (main)
 -----------
 
+* Added support for ML-DSA (RFC 9964): the ``ML-DSA-44`` JWS algorithm
+  (``josepy.MLDSA44``) and the ``AKP`` JWK key type (``josepy.JWKAKP``),
+  including RFC 7638 thumbprints. ML-DSA requires a cryptography build with
+  ML-DSA support (cryptography >= 47 built against AWS-LC or BoringSSL,
+  or cryptography >= 48 with OpenSSL >= 3.5, as in the official wheels);
+  ``josepy.jwk.mldsa_supported()`` reports whether it is available. With an
+  older cryptography, josepy keeps working and the ML-DSA algorithm and AKP
+  keys raise an error when used.
+
 2.4.0 (2026-12-15)
 ------------------
 * Dropped support for Python 3.10.

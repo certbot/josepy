@@ -386,6 +386,10 @@ class JWS(json_util.JSONObjectWithFields):
 
     @classmethod
     def from_json(cls, jobj: Mapping[str, Any]) -> "JWS":
+        if not isinstance(jobj, Mapping):
+            raise errors.DeserializationError("JWS must be a JSON object")
+        if "payload" not in jobj:
+            raise errors.DeserializationError("Missing payload")
         if "signature" in jobj and "signatures" in jobj:
             raise errors.DeserializationError("Flat mixed with non-flat")
         elif "signature" in jobj:  # flat
@@ -395,6 +399,8 @@ class JWS(json_util.JSONObjectWithFields):
                 signatures=(cls.signature_cls.from_json(filtered),),
             )
         else:
+            if "signatures" not in jobj:
+                raise errors.DeserializationError("Missing signature or signatures")
             signatures = jobj["signatures"]
             if (
                 not isinstance(signatures, (list, tuple))

@@ -254,6 +254,19 @@ class JWSTest(unittest.TestCase):
 
         assert self.mixed == JWS.from_json(jobj_from)
 
+    def test_from_json_malformed_top_level(self) -> None:
+        from josepy.jws import JWS
+
+        for bad in (
+            "signature",
+            {},
+            {"payload": json_util.encode_b64jose(b"foo")},
+            {"signature": "AA"},
+            {"signatures": [{"protected": "", "signature": "AA"}]},
+        ):
+            with pytest.raises(errors.DeserializationError):
+                JWS.from_json(bad)  # type: ignore[arg-type]
+
     def test_from_json_mixed_flat(self) -> None:
         from josepy.jws import JWS
 

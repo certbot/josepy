@@ -3,11 +3,13 @@
 import binascii
 import sys
 import unittest
+import warnings
 from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
 import test_util
+from cryptography.utils import CryptographyDeprecationWarning
 
 from josepy import errors, json_util, util
 
@@ -32,14 +34,26 @@ class JWKTest(unittest.TestCase):
     def test_load(self) -> None:
         from josepy.jwk import JWK
 
-        with pytest.raises(errors.Error):
-            JWK.load(DSA_PEM)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="DSA is deprecated",
+                category=CryptographyDeprecationWarning,
+            )
+            with pytest.raises(errors.Error):
+                JWK.load(DSA_PEM)
 
     def test_load_subclass_wrong_type(self) -> None:
         from josepy.jwk import JWKRSA
 
-        with pytest.raises(errors.Error):
-            JWKRSA.load(DSA_PEM)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="DSA is deprecated",
+                category=CryptographyDeprecationWarning,
+            )
+            with pytest.raises(errors.Error):
+                JWKRSA.load(DSA_PEM)
 
     def test_from_public_json(self) -> None:
         from josepy.jwk import JWK, JWKEC, JWKRSA, JWKOct
